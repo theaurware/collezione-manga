@@ -383,11 +383,28 @@ async function vistaSerie(valido, id, slug, tipo) {
   disegna();
 }
 
+/* ---------- app installabile ---------- */
+let invitoInstallazione = null, senzaRete = false;
+const $installa = document.getElementById('installa');
+addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); invitoInstallazione = ev; $installa.hidden = false; });
+addEventListener('appinstalled', () => { invitoInstallazione = null; $installa.hidden = true; });
+$installa.addEventListener('click', () => { invitoInstallazione?.prompt(); invitoInstallazione = null; $installa.hidden = true; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Avvio offline non disponibile:', e));
+addEventListener('online', () => { if (senzaRete) mostra(); });
+function vistaSenzaRete() {
+  senzaRete = true;
+  $app.replaceChildren(h('div', { class: 'vuoto' }, h('h1', {}, 'Nessuna connessione'),
+    h('p', { class: 'tenue' }, 'La collezione si carica appena torna la connessione.'),
+    h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));
+}
+
 /* ---------- navigazione ---------- */
 async function mostra() {
   const mio = ++giro, valido = () => mio === giro;
   const testata = document.getElementById('testata');
   testata.hidden = !utente;
+  senzaRete = false;
+  if (!navigator.onLine) return vistaSenzaRete();
   const invito = location.hash.match(/^#invito=([\w-]+)$/)?.[1];
   if (!utente) return vistaAccesso(invito);
   const [, pagina = '', a = '', b = '', tipo = 'manga'] = location.hash.split('/');
@@ -402,6 +419,7 @@ async function mostra() {
     else if (pagina === 'serie' && /^\d+$/.test(a)) await vistaSerie(valido, Number(a), b, tipo);
     else await vistaCollezione(valido);
   } catch (e) {
+    if (valido() && (!navigator.onLine || /failed to fetch|load failed|networkerror/i.test(e.message))) return vistaSenzaRete();
     if (valido()) $app.replaceChildren(h('div', { class: 'vuoto' }, h('p', { class: 'errore', role: 'alert' }, e.message), h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));
   }
 }

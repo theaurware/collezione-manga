@@ -71,3 +71,5 @@ details form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .volume .piano{display:block;min-height:36px;text-align:left}
 input[type=file]{padding:10px 12px;font-size:.88rem}
+.azioni{display:flex;gap:16px}
+@media (max-width:400px){nav{gap:14px}.azioni{gap:12px}}

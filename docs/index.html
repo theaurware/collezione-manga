@@ -7,6 +7,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://www.animeclick.it https://moqbffshkourfsvixnos.supabase.co; connect-src https://moqbffshkourfsvixnos.supabase.co; style-src 'self'; base-uri 'none'; form-action 'self'">
 <title>Collezione manga</title>
 <link rel="icon" href="icona.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Manga">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121317" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="stile.css">
 </head>
@@ -17,7 +21,7 @@
     <a href="#/mancanti">Mancanti</a>
     <a href="#/cerca">Cerca</a>
   </nav>
-  <button id="esci" class="piano">Esci</button>
+  <div class="azioni"><button id="installa" class="piano" hidden>Installa</button><button id="esci" class="piano">Esci</button></div>
 </header>
 <main id="app"></main>
 <div id="avviso" role="status" aria-live="polite"></div>

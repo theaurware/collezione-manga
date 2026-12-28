@@ -1,1 +1,21 @@
-{"name":"Collezione manga","short_name":"Manga","start_url":"./","display":"standalone","background_color":"#f3f4f6","theme_color":"#15171c","icons":[{"src":"icona.svg","sizes":"any","type":"image/svg+xml"}]}
+{
+  "id": "./",
+  "name": "Collezione manga",
+  "short_name": "Manga",
+  "description": "I tuoi manga e novel: posseduti, letti e mancanti.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#15171c",
+  "theme_color": "#15171c",
+  "icons": [
+    { "src": "icona-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icona-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icona-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Cerca una serie", "url": "./#/cerca" },
+    { "name": "Volumi mancanti", "url": "./#/mancanti" }
+  ]
+}
