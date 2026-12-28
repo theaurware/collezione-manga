@@ -49,12 +49,10 @@ label input,label select{margin-top:6px;font-weight:400;font-size:1rem}
 .prendi img{filter:grayscale(1);opacity:.42;transition:filter .2s,opacity .2s}
 .prendi[aria-pressed=true] img{filter:none;opacity:1}
 .prendi:hover img{opacity:.75}.prendi[aria-pressed=true]:hover img{opacity:1}
-.segno{position:absolute;right:6px;top:6px;width:26px;height:26px;border-radius:50%;background:var(--giallo);color:var(--suGiallo);display:none;place-items:center;font-weight:800;font-size:.9rem}
+.segno{position:absolute;right:6px;top:6px;width:26px;height:26px;border-radius:50%;background:#15171c;color:#fff;box-shadow:0 0 0 1.5px #ffffffb3;display:none;place-items:center;font-weight:800;font-size:.9rem}
 .prendi[aria-pressed=true] .segno{display:grid}
 .arrivo{position:absolute;left:0;right:0;bottom:0;padding:4px 6px;background:#15171cdd;color:#fff;font-size:.75rem;text-align:center}
 .volume strong{display:block;margin-top:6px;font-size:.92rem;overflow-wrap:anywhere}
-.letto{min-height:36px;width:100%;margin-top:4px;border:1px solid var(--linea);border-radius:8px;background:var(--carta);font-size:.82rem;cursor:pointer}
-.letto[aria-pressed=true]{background:var(--giallo);border-color:var(--giallo);color:var(--suGiallo);font-weight:650}
 .elenco{list-style:none;margin:8px 0 34px;padding:0}
 .elenco li{display:grid;grid-template-columns:44px 1fr auto;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--linea)}
 .elenco .cover{border-radius:4px}
@@ -66,10 +64,25 @@ details{border-top:1px solid var(--linea);padding-top:16px}
 summary{cursor:pointer;font-weight:600;min-height:32px}
 details form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-top:14px;align-items:end;max-width:760px}
 #avviso{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100vw - 32px);width:max-content;padding:12px 18px;border-radius:10px;background:var(--ink);color:var(--fondo);opacity:0;pointer-events:none;transition:opacity .2s}
-#avviso.visibile{opacity:1}
-@media (max-width:560px){.griglia{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:20px 12px}.barra{flex-wrap:wrap}.barra select{width:100%}}
+#avviso.visibile{opacity:1;pointer-events:auto}
+@media (max-width:560px){.griglia{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:20px 12px}.barra{flex-wrap:wrap}.barra select{flex:1 1 40%;min-width:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .volume .piano{display:block;min-height:36px;text-align:left}
 input[type=file]{padding:10px 12px;font-size:.88rem}
 .azioni{display:flex;gap:16px}
 @media (max-width:400px){nav{gap:14px}.azioni{gap:12px}}
+.letto{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;padding:0;border:0;background:none;color:var(--tenue);font-size:.9rem;cursor:pointer;text-align:left}
+.casella{flex:none;display:grid;place-items:center;width:24px;height:24px;border:2px solid var(--tenue);border-radius:7px;background:var(--carta)}
+.letto[aria-checked=true]{color:var(--ink);font-weight:650}
+.letto[aria-checked=true] .casella{background:var(--giallo);border-color:var(--giallo)}
+.letto[aria-checked=true] .casella::after{content:"";width:6px;height:11px;margin-top:-3px;border:solid var(--suGiallo);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+progress{appearance:none;-webkit-appearance:none;display:block;width:100%;height:6px;border:0;border-radius:3px;overflow:hidden;background:var(--linea)}
+progress::-webkit-progress-bar{background:var(--linea)}
+progress::-webkit-progress-value{background:var(--giallo)}
+progress::-moz-progress-bar{background:var(--giallo)}
+.lettura{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 16px}
+.stato{flex:1 1 180px;max-width:320px;display:grid;gap:6px;font-size:.92rem}
+.avanti{margin-top:7px}.avanti progress{margin-bottom:4px}
+#avviso.visibile{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px}
+#avviso button{min-height:36px;padding:0;border:0;background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+@media (max-width:560px){#avviso{width:calc(100vw - 32px)}}

@@ -23,10 +23,11 @@ const conta = (n, uno, tanti) => `${n} ${n === 1 ? uno : tanti}`;
 const nomeVolume = (v) => v.numero ? `${v.edizione} ${v.numero}` : v.edizione;
 
 let timerAvviso;
-function avvisa(testo) {
+function avvisa(testo, azione) {
   const a = document.getElementById('avviso');
-  a.textContent = testo; a.classList.add('visibile');
-  clearTimeout(timerAvviso); timerAvviso = setTimeout(() => a.classList.remove('visibile'), 4500);
+  a.replaceChildren(testo, azione ? h('button', { onclick: () => { a.classList.remove('visibile'); azione.fai(); } }, azione.testo) : '');
+  a.classList.add('visibile');
+  clearTimeout(timerAvviso); timerAvviso = setTimeout(() => a.classList.remove('visibile'), azione ? 9000 : 4500);
 }
 // Le immagini caricate dall'utente ("storage:...") sono private: servono indirizzi firmati, validi 12 ore.
 const firme = new Map();
@@ -69,6 +70,7 @@ function copertina(src, titolo, ...extra) {
   box.append(...extra.filter(Boolean));
   return box;
 }
+const avanzamento = (n, totale) => h('progress', { value: n, max: totale || 1, 'aria-hidden': 'true' });
 async function dati(richiesta) {
   const { data, error } = await richiesta;
   if (error) throw new Error(error.message);
@@ -135,6 +137,9 @@ async function vistaCollezione(valido) {
   const ordine = h('select', { 'aria-label': 'Ordina', onchange: () => disegna() },
     h('option', { value: 'titolo' }, 'Titolo'), h('option', { value: 'recenti' }, 'Aggiunte di recente'),
     h('option', { value: 'volumi' }, 'Più volumi'), h('option', { value: 'mancano' }, 'Più mancanti'));
+  const stato = h('select', { 'aria-label': 'Mostra', onchange: () => disegna() },
+    h('option', { value: '' }, 'Tutte le serie'), h('option', { value: 'leggere' }, 'Con volumi da leggere'), h('option', { value: 'lette' }, 'Lette tutte'));
+  const stati = { '': () => true, leggere: (s) => s.letti < s.posseduti, lette: (s) => s.posseduti > 0 && s.letti >= s.posseduti };
   const ordini = {
     titolo: (a, b) => a.titolo.localeCompare(b.titolo, 'it'),
     recenti: (a, b) => b.aggiunta_il.localeCompare(a.aggiunta_il),
@@ -143,16 +148,17 @@ async function vistaCollezione(valido) {
   };
   function disegna() {
     const q = filtro.value.trim().toLowerCase();
-    const viste = serie.filter((s) => [s.titolo, s.titolo_originale, s.autori].some((t) => (t || '').toLowerCase().includes(q))).sort(ordini[ordine.value]);
+    const viste = serie.filter((s) => stati[stato.value](s) && [s.titolo, s.titolo_originale, s.autori].some((t) => (t || '').toLowerCase().includes(q))).sort(ordini[ordine.value]);
     griglia.replaceChildren(...viste.map((s) => h('a', { class: 'scheda', href: '#/serie/' + s.id },
       copertina(s.copertina, s.titolo), h('h2', {}, s.titolo),
-      h('p', { class: 'tenue piccolo' }, (s.tipo === 'novel' ? 'Novel, ' : '') + conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')))));
+      h('p', { class: 'tenue piccolo' }, (s.tipo === 'novel' ? 'Novel, ' : '') + conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')),
+      s.posseduti > 0 && h('p', { class: 'piccolo avanti' }, avanzamento(s.letti, s.posseduti), s.letti >= s.posseduti ? 'Letti tutti' : `Letti ${s.letti} di ${s.posseduti}`))));
     if (!viste.length) griglia.append(h('p', { class: 'tenue' }, 'Nessuna serie corrisponde al filtro.'));
   }
   const n = (v, t) => h('div', {}, h('b', {}, v), h('span', { class: 'tenue' }, t));
   $app.replaceChildren(h('h1', {}, 'La mia collezione'),
     h('div', { class: 'numeri' }, n(somma('posseduti'), 'volumi'), n(serie.length, 'serie'), n(somma('letti'), 'letti'), n(euro(somma('valore')), 'prezzo di copertina')),
-    h('div', { class: 'barra' }, filtro, ordine), griglia);
+    h('div', { class: 'barra' }, filtro, stato, ordine), griglia);
   disegna();
   aggiornaVecchie(serie);
 }
@@ -265,11 +271,42 @@ async function vistaSerie(valido, id, slug, tipo) {
     } catch (e) { d.presi = prima; avvisa('Non salvato: ' + e.message); }
     if (valido()) disegna();
   }
-  async function leggi(v) {
+  // Segna uno o più volumi posseduti come letti o da leggere.
+  async function segnaLetti(volumi, letto) {
+    const ids = volumi.filter((v) => d.presi.has(v.id) && d.presi.get(v.id) !== letto).map((v) => v.id);
+    for (const i of ids) d.presi.set(i, letto);
+    disegna();
+    try {
+      for (let i = 0; i < ids.length; i += 200) await dati(sb.from('posseduti').update({ letto }).in('volume_id', ids.slice(i, i + 200)));
+      return true;
+    } catch (e) {
+      for (const i of ids) if (d.presi.has(i)) d.presi.set(i, !letto);
+      avvisa('Non salvato: ' + e.message); if (valido()) disegna();
+      return false;
+    }
+  }
+  async function segnaInsieme(volumi, letto) {
+    const cambiati = volumi.filter((v) => d.presi.has(v.id) && d.presi.get(v.id) !== letto);
+    if (await segnaLetti(cambiati, letto)) avvisa(`${conta(cambiati.length, 'volume segnato', 'volumi segnati')} come ${letto ? (cambiati.length === 1 ? 'letto' : 'letti') : 'da leggere'}`,
+      { testo: 'Annulla', fai: () => valido() && segnaLetti(cambiati, !letto) });
+  }
+  // Di solito si legge in ordine: dopo un volume propone di segnare anche i precedenti.
+  async function leggi(v, gruppo) {
     const letto = !d.presi.get(v.id);
-    d.presi.set(v.id, letto); disegna();
-    try { await dati(sb.from('posseduti').update({ letto }).eq('volume_id', v.id)); }
-    catch (e) { d.presi.set(v.id, !letto); avvisa('Non salvato: ' + e.message); if (valido()) disegna(); }
+    if (!await segnaLetti([v], letto) || !letto || !valido()) return;
+    const prima = gruppo.slice(0, gruppo.indexOf(v)).filter((x) => d.presi.get(x.id) === false);
+    if (prima.length) avvisa(`${v.numero ? 'Volume ' + v.numero : 'Volume'} letto`,
+      { testo: prima.length === 1 ? 'Segna anche il precedente' : `Segna anche i ${prima.length} precedenti`, fai: () => valido() && segnaInsieme(prima, true) });
+  }
+  function lettura(gruppo) {
+    const miei = gruppo.filter((v) => d.presi.has(v.id));
+    if (miei.length < 2) return null;
+    const letti = miei.filter((v) => d.presi.get(v.id)).length, tutti = letti === miei.length;
+    const prossimo = miei.find((v) => !d.presi.get(v.id)), k = gruppo[0].id;
+    return h('div', { class: 'lettura' },
+      h('div', { class: 'stato' }, h('span', {}, tutti ? `Letti tutti e ${miei.length}` : `Letti ${letti} di ${miei.length}`), avanzamento(letti, miei.length)),
+      prossimo && h('button', { class: 'pulsante', 'data-k': 'n' + k, onclick: () => segnaLetti([prossimo], true) }, prossimo.numero ? `Ho letto il ${prossimo.numero}` : 'Ho letto il prossimo'),
+      h('button', { class: 'piano', 'data-k': 't' + k, onclick: () => segnaInsieme(miei, !tutti) }, tutti ? 'Segna da leggere' : 'Segna tutti letti'));
   }
   async function rimuovi() {
     if (d.presi.size && !confirm(`Togliere "${d.serie.titolo}" e i ${d.presi.size} volumi segnati dalla collezione?`)) return;
@@ -308,14 +345,14 @@ async function vistaSerie(valido, id, slug, tipo) {
     h('button', { class: 'pulsante' }, 'Aggiungi'));
   manuale.append(formManuale);
 
-  function volume(v) {
+  function volume(v, gruppo) {
     const preso = d.presi.has(v.id), futuro = v.uscita > oggi();
     return h('div', { class: 'volume' },
       h('button', { class: 'prendi', 'aria-pressed': String(preso), 'aria-label': nomeVolume(v) + ', ce l\'ho', 'data-k': 'p' + v.id, onclick: () => cambia([v], !preso) },
         copertina(v.copertina, nomeVolume(v), h('span', { class: 'segno', 'aria-hidden': 'true' }, '✓'), futuro && h('span', { class: 'arrivo' }, 'In arrivo')),
         h('strong', {}, v.numero || 'Volume unico'),
         h('span', { class: 'tenue piccolo' }, [v.uscita && giorno(v.uscita), v.prezzo != null && euro(v.prezzo)].filter(Boolean).join(', '))),
-      preso && h('button', { class: 'letto', 'aria-pressed': String(d.presi.get(v.id)), 'data-k': 'l' + v.id, onclick: () => leggi(v) }, d.presi.get(v.id) ? 'Letto' : 'Da leggere'),
+      preso && h('button', { class: 'letto', role: 'checkbox', 'aria-checked': String(d.presi.get(v.id)), 'aria-label': 'Letto: ' + nomeVolume(v), 'data-k': 'l' + v.id, onclick: () => leggi(v, gruppo) }, h('span', { class: 'casella', 'aria-hidden': 'true' }), 'Letto'),
       v.creato_da && h('button', { class: 'piano piccolo', onclick: () => cambiaCopertina(v) }, v.copertina ? 'Cambia copertina' : 'Aggiungi copertina'),
       v.creato_da && h('button', { class: 'piano piccolo', onclick: () => eliminaManuale(v) }, 'Elimina'));
   }
@@ -369,7 +406,7 @@ async function vistaSerie(valido, id, slug, tipo) {
             if (completo && !confirm(`Togliere tutti i volumi di "${g}"?`)) return;
             cambia(completo ? vv : usciti, !completo);
           } }, completo ? 'Togli tutti' : `Ho tutti i ${usciti.length} usciti`)),
-        h('div', { class: 'volumi' }, vv.map(volume)));
+        lettura(vv), h('div', { class: 'volumi' }, vv.map((v) => volume(v, vv))));
       }),
       d.volumi.length ? '' : h('p', { class: 'tenue' }, 'AnimeClick non elenca ancora volumi italiani per questa serie.'),
       manuale);
