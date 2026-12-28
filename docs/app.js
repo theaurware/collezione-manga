@@ -115,7 +115,7 @@ async function vistaCollezione(valido) {
     const viste = serie.filter((s) => [s.titolo, s.titolo_originale, s.autori].some((t) => (t || '').toLowerCase().includes(q))).sort(ordini[ordine.value]);
     griglia.replaceChildren(...viste.map((s) => h('a', { class: 'scheda', href: '#/serie/' + s.id },
       copertina(s.copertina, s.titolo), h('h2', {}, s.titolo),
-      h('p', { class: 'tenue piccolo' }, conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')))));
+      h('p', { class: 'tenue piccolo' }, (s.tipo === 'novel' ? 'Novel, ' : '') + conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')))));
     if (!viste.length) griglia.append(h('p', { class: 'tenue' }, 'Nessuna serie corrisponde al filtro.'));
   }
   const n = (v, t) => h('div', {}, h('b', {}, v), h('span', { class: 'tenue' }, t));
@@ -165,7 +165,7 @@ async function vistaMancanti(valido) {
 /* ---------- cerca ---------- */
 async function vistaCerca(valido, testo) {
   const esito = h('div');
-  const campo = h('input', { type: 'search', name: 'q', value: testo, placeholder: 'Titolo della serie', 'aria-label': 'Titolo della serie', autocomplete: 'off' });
+  const campo = h('input', { type: 'search', name: 'q', value: testo, placeholder: 'Titolo del manga o della novel', 'aria-label': 'Titolo della serie', autocomplete: 'off' });
   $app.replaceChildren(h('h1', {}, 'Cerca una serie'), h('br'),
     h('form', { class: 'barra', onsubmit: (ev) => { ev.preventDefault(); location.hash = '#/cerca/' + encodeURIComponent(campo.value.trim()); } },
       campo, h('button', { class: 'pulsante' }, 'Cerca')), esito);
@@ -175,9 +175,9 @@ async function vistaCerca(valido, testo) {
     const { risultati } = await funzione('catalogo', { azione: 'cerca', testo });
     if (!valido()) return;
     esito.replaceChildren(risultati.length
-      ? h('div', { class: 'griglia' }, risultati.map((r) => h('a', { class: 'scheda', href: `#/serie/${r.id}/${r.slug}` },
+      ? h('div', { class: 'griglia' }, risultati.map((r) => h('a', { class: 'scheda', href: `#/serie/${r.id}/${r.slug}/${r.tipo}` },
         copertina(r.copertina, r.titolo), h('h2', {}, r.titolo),
-        h('p', { class: 'tenue piccolo' }, [r.anno, r.categoria].filter(Boolean).join(', ')))))
+        h('p', { class: 'tenue piccolo' }, [r.tipo === 'novel' && 'Novel', r.anno, r.categoria !== 'Novel' && r.categoria].filter(Boolean).join(', ')))))
       : h('p', {}, 'Nessun risultato. Prova con una sola parola del titolo o con il titolo originale.'));
   } catch (e) { if (valido()) esito.replaceChildren(h('p', { class: 'errore', role: 'alert' }, e.message)); }
 }
@@ -192,12 +192,12 @@ async function caricaSerie(id) {
   ]);
   return { serie, volumi, presi: new Map(presi.map((p) => [p.volume_id, p.letto])), seguita: !!seguita };
 }
-async function vistaSerie(valido, id, slug) {
+async function vistaSerie(valido, id, slug, tipo) {
   $app.replaceChildren(h('p', { class: 'tenue' }, 'Carico i volumi…'));
   let d = await caricaSerie(id);
   if (!valido()) return;
   if (!d.serie) {
-    await funzione('catalogo', { azione: 'serie', id, slug });
+    await funzione('catalogo', { azione: 'serie', id, slug, tipo });
     d = await caricaSerie(id);
     if (!valido()) return;
   } else if (vecchia(d.serie)) {
@@ -296,9 +296,9 @@ async function vistaSerie(valido, id, slug) {
     const chip = (nome, val) => h('button', { 'aria-pressed': String(scelta === val), onclick: () => { scelta = val; disegna(); } }, nome);
     $app.replaceChildren(
       h('div', { class: 'testa' }, copertina(copertinaSerie(), s.titolo), h('div', {},
-        h('div', {}, h('h1', {}, s.titolo), h('p', { class: 'tenue' }, [s.autori, s.anno, s.stato_italia && 'in Italia: ' + s.stato_italia].filter(Boolean).join(', '))),
+        h('div', {}, h('h1', {}, s.titolo), h('p', { class: 'tenue' }, [s.tipo === 'novel' && 'Novel', s.autori, s.anno, s.stato_italia && 'in Italia: ' + s.stato_italia].filter(Boolean).join(', '))),
         h('p', {}, `Ne hai ${d.presi.size} su ${d.volumi.length}, variant comprese`),
-        h('p', { class: 'piccolo' }, h('a', { href: `https://www.animeclick.it/manga/${s.id}/${s.slug}`, target: '_blank', rel: 'noopener' }, 'Scheda su AnimeClick')),
+        h('p', { class: 'piccolo' }, h('a', { href: `https://www.animeclick.it/${s.tipo}/${s.id}/${s.slug}`, target: '_blank', rel: 'noopener' }, 'Scheda su AnimeClick')),
         d.seguita ? h('button', { class: 'piano', onclick: rimuovi }, 'Togli dalla collezione')
           : h('button', { class: 'pulsante', onclick: () => segui().then(disegna, (e) => avvisa('Non salvato: ' + e.message)) }, 'Aggiungi alla collezione'))),
       gruppi.size > 1 ? h('div', { class: 'chip', role: 'group', 'aria-label': 'Edizioni' }, chip('Tutte', ''), [...gruppi.keys()].map((g) => chip(g, g))) : '',
@@ -330,7 +330,7 @@ async function mostra() {
   testata.hidden = !utente;
   const invito = location.hash.match(/^#invito=([\w-]+)$/)?.[1];
   if (!utente) return vistaAccesso(invito);
-  const [, pagina = '', a = '', b = ''] = location.hash.split('/');
+  const [, pagina = '', a = '', b = '', tipo = 'manga'] = location.hash.split('/');
   for (const l of testata.querySelectorAll('nav a')) {
     const qui = l.getAttribute('href') === '#/' + (pagina === 'mancanti' || pagina === 'cerca' ? pagina : pagina === 'serie' ? '-' : '');
     qui ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current');
@@ -339,7 +339,7 @@ async function mostra() {
   try {
     if (pagina === 'cerca') await vistaCerca(valido, decodeURIComponent(a));
     else if (pagina === 'mancanti') await vistaMancanti(valido);
-    else if (pagina === 'serie' && /^\d+$/.test(a)) await vistaSerie(valido, Number(a), b);
+    else if (pagina === 'serie' && /^\d+$/.test(a)) await vistaSerie(valido, Number(a), b, tipo);
     else await vistaCollezione(valido);
   } catch (e) {
     if (valido()) $app.replaceChildren(h('div', { class: 'vuoto' }, h('p', { class: 'errore', role: 'alert' }, e.message), h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));

@@ -16,15 +16,16 @@ export function immagine(src?: string): string | null {
   return u.hostname.endsWith('animeclick.it') ? u.href.replace(/^http:/, 'https:') : null;
 }
 
-export interface Trovata { id: number; slug: string; titolo: string; copertina: string | null; categoria: string | null; anno: number | null }
+export type Tipo = 'manga' | 'novel';
+export interface Trovata { id: number; tipo: Tipo; slug: string; titolo: string; copertina: string | null; categoria: string | null; anno: number | null }
 
 export function leggiRicerca(html: string): Trovata[] {
   const out: Trovata[] = [];
   for (const b of html.split('item-search-item').slice(1)) {
-    const t = b.match(/<h4>\s*<a href="\/manga\/(\d+)\/([^"\/?#]+)[^"]*">([\s\S]*?)<\/a>/);
+    const t = b.match(/<h4>\s*<a href="\/(manga|novel)\/(\d+)\/([^"\/?#]+)[^"]*">([\s\S]*?)<\/a>/);
     if (!t) continue;
     out.push({
-      id: +t[1], slug: t[2], titolo: testo(t[3]),
+      id: +t[2], tipo: t[1] as Tipo, slug: t[3], titolo: testo(t[4]),
       copertina: immagine(b.match(/<img[^>]*\ssrc="([^"]+)"/)?.[1]),
       categoria: testo(b.match(/<li>\s*categoria:([\s\S]*?)<\/li>/)?.[1] ?? '') || null,
       anno: +(b.match(/anno inizio:\s*(\d{4})/)?.[1] ?? 0) || null,

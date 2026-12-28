@@ -1,6 +1,6 @@
 // Legge da AnimeClick le serie cercate e le salva nel catalogo. Risponde solo a chi ha fatto l'accesso.
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { leggiEdizioni, leggiRicerca, leggiScheda } from './parse.ts';
+import { leggiEdizioni, leggiRicerca, leggiScheda, type Tipo } from './parse.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -22,14 +22,14 @@ async function pagina(percorso: string): Promise<string> {
   return r.text();
 }
 
-async function aggiorna(id: number, slug: string) {
-  const base = `/manga/${id}/${encodeURIComponent(decodeURIComponent(slug))}`;
+async function aggiorna(id: number, slug: string, tipo: Tipo) {
+  const base = `/${tipo}/${id}/${encodeURIComponent(decodeURIComponent(slug))}`;
   const [scheda, edizioni] = await Promise.all([pagina(base), pagina(base + '/edizioni')]);
   const s = leggiScheda(scheda);
   const { righe, volumi } = leggiEdizioni(edizioni);
   if (!s.titolo) throw new Errore('La pagina di AnimeClick è cambiata e non riesco più a leggerla.');
   if (righe > 0 && !volumi.length && !/bandiere\/16\/(?!IT\.)/.test(edizioni)) throw new Errore('La lista dei volumi di AnimeClick è cambiata e non riesco più a leggerla.');
-  const { error: e1 } = await db.from('serie').upsert({ id, slug, ...s, aggiornata_il: new Date().toISOString() });
+  const { error: e1 } = await db.from('serie').upsert({ id, slug, tipo, ...s, aggiornata_il: new Date().toISOString() });
   if (e1) throw new Errore('Salvataggio non riuscito: ' + e1.message, 500);
   if (volumi.length) {
     // I volumi spariti da AnimeClick restano nel catalogo, così non si perde nulla dalla collezione.
@@ -50,16 +50,17 @@ Deno.serve(async (req) => {
     if (c.azione === 'cerca') {
       const q = String(c.testo ?? '').trim().slice(0, 100);
       if (q.length < 2) return json({ errore: 'Scrivi almeno due caratteri.' }, 400);
-      const html = await pagina('/cerca?tipo=opera&tipi_opera[]=fumetto&name=' + encodeURIComponent(q));
+      const html = await pagina('/cerca?tipo=opera&tipi_opera[]=fumetto&tipi_opera[]=novel&name=' + encodeURIComponent(q));
       return json({ risultati: leggiRicerca(html) });
     }
     if (c.azione === 'serie') {
       const id = Number(c.id);
       if (!Number.isSafeInteger(id) || id <= 0) return json({ errore: 'Serie non valida.' }, 400);
-      const { data: nota } = await db.from('serie').select('slug').eq('id', id).maybeSingle();
+      const { data: nota } = await db.from('serie').select('slug, tipo').eq('id', id).maybeSingle();
       const slug = nota?.slug ?? String(c.slug ?? '');
       if (!/^[^\/?#\s]{1,200}$/.test(slug)) return json({ errore: 'Serie non valida.' }, 400);
-      return json(await aggiorna(id, slug));
+      const tipo: Tipo = (nota?.tipo ?? c.tipo) === 'novel' ? 'novel' : 'manga';
+      return json(await aggiorna(id, slug, tipo));
     }
     return json({ errore: 'Richiesta non valida.' }, 400);
   } catch (e) {
