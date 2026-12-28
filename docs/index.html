@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://www.animeclick.it; connect-src https://moqbffshkourfsvixnos.supabase.co; style-src 'self'; base-uri 'none'; form-action 'self'">
+<title>Collezione manga</title>
+<link rel="icon" href="icona.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<header id="testata" hidden>
+  <nav aria-label="Sezioni">
+    <a href="#/">Collezione</a>
+    <a href="#/mancanti">Mancanti</a>
+    <a href="#/cerca">Cerca</a>
+  </nav>
+  <button id="esci" class="piano">Esci</button>
+</header>
+<main id="app"></main>
+<div id="avviso" role="status" aria-live="polite"></div>
+<noscript>Per usare la collezione serve JavaScript.</noscript>
+<script src="supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

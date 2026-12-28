@@ -1,0 +1,349 @@
+'use strict';
+const sb = supabase.createClient(CONFIG.url, CONFIG.chiave);
+const $app = document.getElementById('app');
+const GIORNI_VALIDITA = 7;
+let utente = null, giro = 0;
+
+/* ---------- utilità ---------- */
+function h(tag, attr, ...figli) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attr || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...figli.flat().filter((f) => f != null && f !== false));
+  return e;
+}
+const euro = (n) => Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+const giorno = (d) => new Date(d + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+const oggi = () => new Date().toLocaleDateString('sv-SE');
+const conta = (n, uno, tanti) => `${n} ${n === 1 ? uno : tanti}`;
+const nomeVolume = (v) => v.numero ? `${v.edizione} ${v.numero}` : v.edizione;
+
+let timerAvviso;
+function avvisa(testo) {
+  const a = document.getElementById('avviso');
+  a.textContent = testo; a.classList.add('visibile');
+  clearTimeout(timerAvviso); timerAvviso = setTimeout(() => a.classList.remove('visibile'), 4500);
+}
+function copertina(src, titolo, ...extra) {
+  const senza = () => h('span', { class: 'senza' }, titolo);
+  const box = h('span', { class: 'cover' });
+  if (src) {
+    const img = h('img', { src, alt: '', loading: 'lazy', decoding: 'async' });
+    img.addEventListener('error', () => img.replaceWith(senza()), { once: true });
+    box.append(img);
+  } else box.append(senza());
+  box.append(...extra.filter(Boolean));
+  return box;
+}
+async function dati(richiesta) {
+  const { data, error } = await richiesta;
+  if (error) throw new Error(error.message);
+  return data;
+}
+// Il database restituisce al massimo 1000 righe per volta.
+async function tutte(crea) {
+  const out = [];
+  for (let da = 0; ; da += 1000) {
+    const r = await dati(crea().range(da, da + 999));
+    out.push(...r);
+    if (r.length < 1000) return out;
+  }
+}
+async function funzione(nome, corpo) {
+  const { data, error } = await sb.functions.invoke(nome, { body: corpo });
+  if (!error) return data;
+  let msg = 'Connessione non riuscita. Riprova.';
+  try { msg = (await error.context.json()).errore || msg; } catch { /* risposta senza dettagli */ }
+  throw new Error(msg);
+}
+const vecchia = (s) => s.stato_italia !== 'completato' && Date.now() - new Date(s.aggiornata_il) > GIORNI_VALIDITA * 864e5;
+
+/* ---------- accesso ---------- */
+function vistaAccesso(invito) {
+  const err = h('p', { class: 'errore', role: 'alert' });
+  const invia = h('button', { class: 'pulsante' }, invito ? 'Crea account' : 'Entra');
+  const form = h('form', {
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      const email = form.elements.email.value.trim(), password = form.elements.password.value;
+      invia.disabled = true; err.textContent = '';
+      try {
+        if (invito) await funzione('registra', { codice: invito, email, password });
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Email o password non corrette.' : 'Accesso non riuscito: ' + error.message);
+        location.hash = '#/';
+      } catch (e) { err.textContent = e.message; } finally { invia.disabled = false; }
+    },
+  },
+    h('label', {}, 'Email', h('input', { name: 'email', type: 'email', required: true, autocomplete: 'username' })),
+    h('label', {}, 'Password', h('input', { name: 'password', type: 'password', required: true, minlength: invito ? 8 : null, autocomplete: invito ? 'new-password' : 'current-password' })),
+    err, invia);
+  $app.replaceChildren(h('div', { class: 'accesso' },
+    h('div', {}, h('h1', {}, 'Collezione manga'),
+      h('p', { class: 'tenue' }, invito ? 'Scegli email e password (almeno 8 caratteri). Il link di invito vale una volta sola.' : 'Entra per vedere i tuoi volumi.')),
+    form));
+}
+
+/* ---------- collezione ---------- */
+async function vistaCollezione(valido) {
+  const serie = await tutte(() => sb.from('riepilogo').select('*').order('titolo').order('id'));
+  if (!valido()) return;
+  if (!serie.length) {
+    $app.replaceChildren(h('div', { class: 'vuoto' }, h('h1', {}, 'La tua collezione è vuota'),
+      h('p', { class: 'tenue' }, 'Cerca una serie, aprila e tocca i volumi che hai: si accendono a colori.'),
+      h('a', { class: 'pulsante link', href: '#/cerca' }, 'Cerca una serie')));
+    return;
+  }
+  const somma = (k) => serie.reduce((t, s) => t + Number(s[k]), 0);
+  const griglia = h('div', { class: 'griglia' });
+  const filtro = h('input', { type: 'search', placeholder: 'Filtra per titolo o autore', 'aria-label': 'Filtra per titolo o autore', oninput: () => disegna() });
+  const ordine = h('select', { 'aria-label': 'Ordina', onchange: () => disegna() },
+    h('option', { value: 'titolo' }, 'Titolo'), h('option', { value: 'recenti' }, 'Aggiunte di recente'),
+    h('option', { value: 'volumi' }, 'Più volumi'), h('option', { value: 'mancano' }, 'Più mancanti'));
+  const ordini = {
+    titolo: (a, b) => a.titolo.localeCompare(b.titolo, 'it'),
+    recenti: (a, b) => b.aggiunta_il.localeCompare(a.aggiunta_il),
+    volumi: (a, b) => b.posseduti - a.posseduti,
+    mancano: (a, b) => b.mancano - a.mancano,
+  };
+  function disegna() {
+    const q = filtro.value.trim().toLowerCase();
+    const viste = serie.filter((s) => [s.titolo, s.titolo_originale, s.autori].some((t) => (t || '').toLowerCase().includes(q))).sort(ordini[ordine.value]);
+    griglia.replaceChildren(...viste.map((s) => h('a', { class: 'scheda', href: '#/serie/' + s.id },
+      copertina(s.copertina, s.titolo), h('h2', {}, s.titolo),
+      h('p', { class: 'tenue piccolo' }, conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')))));
+    if (!viste.length) griglia.append(h('p', { class: 'tenue' }, 'Nessuna serie corrisponde al filtro.'));
+  }
+  const n = (v, t) => h('div', {}, h('b', {}, v), h('span', { class: 'tenue' }, t));
+  $app.replaceChildren(h('h1', {}, 'La mia collezione'),
+    h('div', { class: 'numeri' }, n(somma('posseduti'), 'volumi'), n(serie.length, 'serie'), n(somma('letti'), 'letti'), n(euro(somma('valore')), 'prezzo di copertina')),
+    h('div', { class: 'barra' }, filtro, ordine), griglia);
+  disegna();
+  aggiornaVecchie(serie);
+}
+let aggiornate = false;
+async function aggiornaVecchie(serie) {
+  if (aggiornate) return;
+  aggiornate = true;
+  for (const s of serie.filter(vecchia).slice(0, 5)) {
+    try { await funzione('catalogo', { azione: 'serie', id: s.id }); } catch { return; }
+  }
+}
+
+/* ---------- mancanti ---------- */
+async function vistaMancanti(valido) {
+  const righe = await tutte(() => sb.from('mancanti').select('*').order('uscita').order('id'));
+  if (!valido()) return;
+  const arrivo = righe.filter((v) => v.uscita > oggi());
+  const usciti = righe.filter((v) => !(v.uscita > oggi())).sort((a, b) => a.serie.localeCompare(b.serie, 'it') || a.ordine - b.ordine);
+  const lista = (vv) => h('ul', { class: 'elenco' }, vv.map((v) => {
+    const li = h('li', {}, copertina(v.copertina, v.numero),
+      h('div', {}, h('a', { href: '#/serie/' + v.serie_id }, nomeVolume(v)),
+        h('p', { class: 'tenue piccolo' }, [v.uscita && giorno(v.uscita), v.editore, v.prezzo != null && euro(v.prezzo)].filter(Boolean).join(', '))),
+      h('button', {
+        class: 'pulsante', 'aria-label': 'Segna come preso: ' + nomeVolume(v),
+        onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { await dati(sb.from('posseduti').insert({ volume_id: v.id })); li.remove(); avvisa(nomeVolume(v) + ' aggiunto'); }
+          catch (e) { ev.target.disabled = false; avvisa('Non salvato: ' + e.message); }
+        },
+      }, "Ce l'ho"));
+    return li;
+  }));
+  $app.replaceChildren(h('h1', {}, 'Volumi mancanti'),
+    h('p', { class: 'tenue' }, 'Solo delle edizioni che hai già iniziato. Variant e cofanetti sono esclusi.'), h('br'),
+    ...(righe.length ? [
+      arrivo.length ? h('h2', {}, 'In arrivo') : null, arrivo.length ? lista(arrivo) : null,
+      usciti.length ? h('h2', {}, `Già usciti (${usciti.length})`) : null, usciti.length ? lista(usciti) : null,
+    ].filter(Boolean) : [h('div', { class: 'vuoto' }, h('p', {}, 'Non ti manca nulla.'))]));
+}
+
+/* ---------- cerca ---------- */
+async function vistaCerca(valido, testo) {
+  const esito = h('div');
+  const campo = h('input', { type: 'search', name: 'q', value: testo, placeholder: 'Titolo della serie', 'aria-label': 'Titolo della serie', autocomplete: 'off' });
+  $app.replaceChildren(h('h1', {}, 'Cerca una serie'), h('br'),
+    h('form', { class: 'barra', onsubmit: (ev) => { ev.preventDefault(); location.hash = '#/cerca/' + encodeURIComponent(campo.value.trim()); } },
+      campo, h('button', { class: 'pulsante' }, 'Cerca')), esito);
+  if (!testo) { campo.focus(); return; }
+  esito.replaceChildren(h('p', { class: 'tenue' }, 'Cerco su AnimeClick…'));
+  try {
+    const { risultati } = await funzione('catalogo', { azione: 'cerca', testo });
+    if (!valido()) return;
+    esito.replaceChildren(risultati.length
+      ? h('div', { class: 'griglia' }, risultati.map((r) => h('a', { class: 'scheda', href: `#/serie/${r.id}/${r.slug}` },
+        copertina(r.copertina, r.titolo), h('h2', {}, r.titolo),
+        h('p', { class: 'tenue piccolo' }, [r.anno, r.categoria].filter(Boolean).join(', ')))))
+      : h('p', {}, 'Nessun risultato. Prova con una sola parola del titolo o con il titolo originale.'));
+  } catch (e) { if (valido()) esito.replaceChildren(h('p', { class: 'errore', role: 'alert' }, e.message)); }
+}
+
+/* ---------- serie ---------- */
+async function caricaSerie(id) {
+  const [serie, volumi, presi, seguita] = await Promise.all([
+    dati(sb.from('serie').select('*').eq('id', id).maybeSingle()),
+    tutte(() => sb.from('volumi').select('*').eq('serie_id', id).order('ordine').order('id')),
+    tutte(() => sb.from('posseduti').select('volume_id, letto, volumi!inner(serie_id)').eq('volumi.serie_id', id).order('volume_id')),
+    dati(sb.from('seguite').select('serie_id').eq('serie_id', id).maybeSingle()),
+  ]);
+  return { serie, volumi, presi: new Map(presi.map((p) => [p.volume_id, p.letto])), seguita: !!seguita };
+}
+async function vistaSerie(valido, id, slug) {
+  $app.replaceChildren(h('p', { class: 'tenue' }, 'Carico i volumi…'));
+  let d = await caricaSerie(id);
+  if (!valido()) return;
+  if (!d.serie) {
+    await funzione('catalogo', { azione: 'serie', id, slug });
+    d = await caricaSerie(id);
+    if (!valido()) return;
+  } else if (vecchia(d.serie)) {
+    funzione('catalogo', { azione: 'serie', id }).then(() => caricaSerie(id)).then((n) => { if (valido()) { d = n; disegna(); } }).catch(() => {});
+  }
+  let scelta = '';
+
+  async function segui() {
+    if (d.seguita) return;
+    await dati(sb.from('seguite').upsert({ utente: utente.id, serie_id: id }));
+    d.seguita = true;
+  }
+  // Aggiorna subito la pagina e torna indietro se il salvataggio non riesce.
+  async function cambia(volumi, posseduto) {
+    const prima = new Map(d.presi);
+    for (const v of volumi) posseduto ? d.presi.set(v.id, d.presi.get(v.id) ?? false) : d.presi.delete(v.id);
+    disegna();
+    try {
+      if (posseduto) {
+        await segui();
+        const nuovi = volumi.filter((v) => !prima.has(v.id)).map((v) => ({ utente: utente.id, volume_id: v.id }));
+        if (nuovi.length) await dati(sb.from('posseduti').upsert(nuovi, { ignoreDuplicates: true }));
+      } else {
+        const ids = volumi.map((v) => v.id);
+        for (let i = 0; i < ids.length; i += 200) await dati(sb.from('posseduti').delete().in('volume_id', ids.slice(i, i + 200)));
+      }
+    } catch (e) { d.presi = prima; avvisa('Non salvato: ' + e.message); }
+    if (valido()) disegna();
+  }
+  async function leggi(v) {
+    const letto = !d.presi.get(v.id);
+    d.presi.set(v.id, letto); disegna();
+    try { await dati(sb.from('posseduti').update({ letto }).eq('volume_id', v.id)); }
+    catch (e) { d.presi.set(v.id, !letto); avvisa('Non salvato: ' + e.message); if (valido()) disegna(); }
+  }
+  async function rimuovi() {
+    if (d.presi.size && !confirm(`Togliere "${d.serie.titolo}" e i ${d.presi.size} volumi segnati dalla collezione?`)) return;
+    try {
+      if (d.presi.size) await cambia(d.volumi, false);
+      await dati(sb.from('seguite').delete().eq('serie_id', id));
+      location.hash = '#/';
+    } catch (e) { avvisa('Non rimossa: ' + e.message); }
+  }
+  const manuale = h('details', {}, h('summary', {}, 'Manca un volume? Aggiungilo a mano'));
+  const formManuale = h('form', {
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      const f = formManuale.elements, prezzo = parseFloat(f.prezzo.value.replace(',', '.'));
+      try {
+        const [v] = await dati(sb.from('volumi').insert({
+          serie_id: id, edizione: f.edizione.value.trim(), numero: f.numero.value.trim(), ordine: 100000,
+          prezzo: Number.isFinite(prezzo) ? prezzo : null, uscita: f.uscita.value || null, editore: f.editore.value.trim() || null, creato_da: utente.id,
+        }).select());
+        d.volumi.push(v); formManuale.reset(); manuale.open = false;
+        await cambia([v], true); avvisa(nomeVolume(v) + ' aggiunto');
+      } catch (e) { avvisa('Non aggiunto: ' + e.message); }
+    },
+  },
+    h('label', {}, 'Edizione', h('input', { name: 'edizione', required: true, maxlength: 200, value: d.serie.titolo })),
+    h('label', {}, 'Numero', h('input', { name: 'numero', maxlength: 20 })),
+    h('label', {}, 'Editore', h('input', { name: 'editore', maxlength: 100 })),
+    h('label', {}, 'Prezzo (€)', h('input', { name: 'prezzo', inputmode: 'decimal' })),
+    h('label', {}, 'Data di uscita', h('input', { name: 'uscita', type: 'date' })),
+    h('button', { class: 'pulsante' }, 'Aggiungi'));
+  manuale.append(formManuale);
+
+  function volume(v) {
+    const preso = d.presi.has(v.id), futuro = v.uscita > oggi();
+    return h('div', { class: 'volume' },
+      h('button', { class: 'prendi', 'aria-pressed': String(preso), 'aria-label': nomeVolume(v) + ', ce l\'ho', 'data-k': 'p' + v.id, onclick: () => cambia([v], !preso) },
+        copertina(v.copertina, nomeVolume(v), h('span', { class: 'segno', 'aria-hidden': 'true' }, '✓'), futuro && h('span', { class: 'arrivo' }, 'In arrivo')),
+        h('strong', {}, v.numero || 'Volume unico'),
+        h('span', { class: 'tenue piccolo' }, [v.uscita && giorno(v.uscita), v.prezzo != null && euro(v.prezzo)].filter(Boolean).join(', '))),
+      preso && h('button', { class: 'letto', 'aria-pressed': String(d.presi.get(v.id)), 'data-k': 'l' + v.id, onclick: () => leggi(v) }, d.presi.get(v.id) ? 'Letto' : 'Da leggere'),
+      v.creato_da && h('button', { class: 'piano piccolo', onclick: () => eliminaManuale(v) }, 'Elimina'));
+  }
+  async function eliminaManuale(v) {
+    if (!confirm(`Eliminare "${nomeVolume(v)}", che avevi aggiunto a mano?`)) return;
+    try { await dati(sb.from('volumi').delete().eq('id', v.id)); d.volumi = d.volumi.filter((x) => x !== v); d.presi.delete(v.id); disegna(); }
+    catch (e) { avvisa('Non eliminato: ' + e.message); }
+  }
+
+  // Le copertine già in pagina vengono riusate, così un tocco non le fa ricaricare.
+  function disegna() {
+    const s = d.serie, fuoco = document.activeElement?.dataset?.k;
+    const scorrimento = document.querySelector('.chip')?.scrollLeft || 0;
+    const gruppi = new Map();
+    for (const v of d.volumi) gruppi.set(v.edizione, [...(gruppi.get(v.edizione) || []), v]);
+    if (scelta && !gruppi.has(scelta)) scelta = '';
+    const vecchi = new Map([...$app.querySelectorAll('.prendi img')].map((i) => [i.closest('.prendi').dataset.k, i]));
+    const chip = (nome, val) => h('button', { 'aria-pressed': String(scelta === val), onclick: () => { scelta = val; disegna(); } }, nome);
+    $app.replaceChildren(
+      h('div', { class: 'testa' }, copertina(s.copertina, s.titolo), h('div', {},
+        h('div', {}, h('h1', {}, s.titolo), h('p', { class: 'tenue' }, [s.autori, s.anno, s.stato_italia && 'in Italia: ' + s.stato_italia].filter(Boolean).join(', '))),
+        h('p', {}, `Ne hai ${d.presi.size} su ${d.volumi.length}, variant comprese`),
+        h('p', { class: 'piccolo' }, h('a', { href: `https://www.animeclick.it/manga/${s.id}/${s.slug}`, target: '_blank', rel: 'noopener' }, 'Scheda su AnimeClick')),
+        d.seguita ? h('button', { class: 'piano', onclick: rimuovi }, 'Togli dalla collezione')
+          : h('button', { class: 'pulsante', onclick: () => segui().then(disegna, (e) => avvisa('Non salvato: ' + e.message)) }, 'Aggiungi alla collezione'))),
+      gruppi.size > 1 ? h('div', { class: 'chip', role: 'group', 'aria-label': 'Edizioni' }, chip('Tutte', ''), [...gruppi.keys()].map((g) => chip(g, g))) : '',
+      ...[...gruppi].filter(([g]) => !scelta || g === scelta).map(([g, vv]) => {
+        const usciti = vv.filter((v) => !(v.uscita > oggi())), completo = usciti.every((v) => d.presi.has(v.id));
+        return h('section', { class: 'gruppo' }, h('header', {}, h('h2', {}, g),
+          usciti.length > 1 && h('button', { class: 'piano', onclick: () => {
+            if (completo && !confirm(`Togliere tutti i volumi di "${g}"?`)) return;
+            cambia(completo ? vv : usciti, !completo);
+          } }, completo ? 'Togli tutti' : `Ho tutti i ${usciti.length} usciti`)),
+        h('div', { class: 'volumi' }, vv.map(volume)));
+      }),
+      d.volumi.length ? '' : h('p', { class: 'tenue' }, 'AnimeClick non elenca ancora volumi italiani per questa serie.'),
+      manuale);
+    for (const b of $app.querySelectorAll('.prendi')) {
+      const img = b.querySelector('img'), prima = vecchi.get(b.dataset.k);
+      if (img && prima) img.replaceWith(prima);
+    }
+    const c = document.querySelector('.chip'); if (c) c.scrollLeft = scorrimento;
+    if (fuoco) $app.querySelector(`[data-k="${fuoco}"]`)?.focus({ preventScroll: true });
+  }
+  disegna();
+}
+
+/* ---------- navigazione ---------- */
+async function mostra() {
+  const mio = ++giro, valido = () => mio === giro;
+  const testata = document.getElementById('testata');
+  testata.hidden = !utente;
+  const invito = location.hash.match(/^#invito=([\w-]+)$/)?.[1];
+  if (!utente) return vistaAccesso(invito);
+  const [, pagina = '', a = '', b = ''] = location.hash.split('/');
+  for (const l of testata.querySelectorAll('nav a')) {
+    const qui = l.getAttribute('href') === '#/' + (pagina === 'mancanti' || pagina === 'cerca' ? pagina : pagina === 'serie' ? '-' : '');
+    qui ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current');
+  }
+  scrollTo(0, 0);
+  try {
+    if (pagina === 'cerca') await vistaCerca(valido, decodeURIComponent(a));
+    else if (pagina === 'mancanti') await vistaMancanti(valido);
+    else if (pagina === 'serie' && /^\d+$/.test(a)) await vistaSerie(valido, Number(a), b);
+    else await vistaCollezione(valido);
+  } catch (e) {
+    if (valido()) $app.replaceChildren(h('div', { class: 'vuoto' }, h('p', { class: 'errore', role: 'alert' }, e.message), h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));
+  }
+}
+document.getElementById('esci').addEventListener('click', () => sb.auth.signOut({ scope: 'local' }));
+addEventListener('hashchange', mostra);
+sb.auth.onAuthStateChange((_evento, sessione) => {
+  const nuovo = sessione?.user ?? null, cambiato = nuovo?.id !== utente?.id || !giro;
+  utente = nuovo;
+  if (cambiato) setTimeout(mostra); // fuori dal callback: supabase-js non ammette chiamate al suo interno
+});
