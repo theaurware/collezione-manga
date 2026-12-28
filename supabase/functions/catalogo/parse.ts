@@ -10,7 +10,7 @@ export function testo(html: string): string {
 }
 
 export function immagine(src?: string): string | null {
-  if (!src || /no[-_]?(cover|image|found)/i.test(src)) return null;
+  if (!src || /no[-_]?(cover|image|found)|images\/restricted/i.test(src)) return null;
   const pulito = src.replace(/&amp;/g, '&').replace(/&#0?39;/g, "'");
   const u = new URL(pulito, 'https://www.animeclick.it');
   return u.hostname.endsWith('animeclick.it') ? u.href.replace(/^http:/, 'https:') : null;
@@ -64,7 +64,11 @@ export function leggiEdizioni(html: string): { righe: number; volumi: Volume[] }
       copertina: immagine(r.match(/data-img="([^"]+)"/)?.[1]),
     });
   });
-  return { righe: righe.length, volumi };
+  // Le ristampe si saltano, ma solo se in elenco c'è anche il volume originale.
+  const chiave = (v: Volume) => v.edizione + '|' + v.numero;
+  const ristampa = (v: Volume) => /ristampa/i.test(v.nota ?? '');
+  const originali = new Set(volumi.filter((v) => !ristampa(v)).map(chiave));
+  return { righe: righe.length, volumi: volumi.filter((v) => !ristampa(v) || !originali.has(chiave(v))) };
 }
 
 export function leggiScheda(html: string) {

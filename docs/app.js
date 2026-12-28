@@ -204,6 +204,11 @@ async function vistaSerie(valido, id, slug) {
     funzione('catalogo', { azione: 'serie', id }).then(() => caricaSerie(id)).then((n) => { if (valido()) { d = n; disegna(); } }).catch(() => {});
   }
   let scelta = '';
+  // Se la serie non ha copertina: primo volume posseduto, altrimenti primo volume (come nella vista "riepilogo").
+  const copertinaSerie = () => {
+    const conCopertina = d.volumi.filter((v) => v.copertina);
+    return d.serie.copertina || (conCopertina.find((v) => d.presi.has(v.id)) || conCopertina[0])?.copertina;
+  };
 
   async function segui() {
     if (d.seguita) return;
@@ -290,7 +295,7 @@ async function vistaSerie(valido, id, slug) {
     const vecchi = new Map([...$app.querySelectorAll('.prendi img')].map((i) => [i.closest('.prendi').dataset.k, i]));
     const chip = (nome, val) => h('button', { 'aria-pressed': String(scelta === val), onclick: () => { scelta = val; disegna(); } }, nome);
     $app.replaceChildren(
-      h('div', { class: 'testa' }, copertina(s.copertina, s.titolo), h('div', {},
+      h('div', { class: 'testa' }, copertina(copertinaSerie(), s.titolo), h('div', {},
         h('div', {}, h('h1', {}, s.titolo), h('p', { class: 'tenue' }, [s.autori, s.anno, s.stato_italia && 'in Italia: ' + s.stato_italia].filter(Boolean).join(', '))),
         h('p', {}, `Ne hai ${d.presi.size} su ${d.volumi.length}, variant comprese`),
         h('p', { class: 'piccolo' }, h('a', { href: `https://www.animeclick.it/manga/${s.id}/${s.slug}`, target: '_blank', rel: 'noopener' }, 'Scheda su AnimeClick')),
