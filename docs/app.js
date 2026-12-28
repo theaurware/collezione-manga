@@ -28,7 +28,37 @@ function avvisa(testo) {
   a.textContent = testo; a.classList.add('visibile');
   clearTimeout(timerAvviso); timerAvviso = setTimeout(() => a.classList.remove('visibile'), 4500);
 }
+// Le immagini caricate dall'utente ("storage:...") sono private: servono indirizzi firmati, validi 12 ore.
+const firme = new Map();
+const PREFISSO = 'storage:';
+async function firma(righe) {
+  const mancanti = [...new Set(righe.map((r) => r?.copertina))]
+    .filter((c) => c?.startsWith(PREFISSO) && !(Date.now() - firme.get(c)?.ora < 6 * 36e5));
+  for (let i = 0; i < mancanti.length; i += 100) {
+    const { data } = await sb.storage.from('copertine').createSignedUrls(mancanti.slice(i, i + 100).map((c) => c.slice(PREFISSO.length)), 12 * 3600);
+    for (const f of data || []) if (f.signedUrl) firme.set(PREFISSO + f.path, { url: f.signedUrl, ora: Date.now() });
+  }
+}
+// Rimpicciolisce la foto nel browser prima di caricarla: bastano poche decine di KB.
+async function caricaImmagine(file) {
+  let foto;
+  try { foto = await createImageBitmap(file); } catch { throw new Error('non riesco a leggere questa immagine, prova con un JPG o un PNG.'); }
+  const scala = Math.min(1, 600 / foto.width, 900 / foto.height);
+  const tela = h('canvas', { width: Math.max(1, Math.round(foto.width * scala)), height: Math.max(1, Math.round(foto.height * scala)) });
+  const penna = tela.getContext('2d');
+  penna.fillStyle = '#fff'; penna.fillRect(0, 0, tela.width, tela.height);
+  penna.drawImage(foto, 0, 0, tela.width, tela.height);
+  const blob = await new Promise((ok) => tela.toBlob(ok, 'image/jpeg', 0.85));
+  const percorso = `${utente.id}/${crypto.randomUUID()}.jpg`;
+  await dati(sb.storage.from('copertine').upload(percorso, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }));
+  await firma([{ copertina: PREFISSO + percorso }]);
+  return PREFISSO + percorso;
+}
+function buttaImmagine(c) {
+  if (c?.startsWith(PREFISSO)) sb.storage.from('copertine').remove([c.slice(PREFISSO.length)]).catch(() => {});
+}
 function copertina(src, titolo, ...extra) {
+  if (src?.startsWith(PREFISSO)) src = firme.get(src)?.url;
   const senza = () => h('span', { class: 'senza' }, titolo);
   const box = h('span', { class: 'cover' });
   if (src) {
@@ -91,6 +121,7 @@ function vistaAccesso(invito) {
 /* ---------- collezione ---------- */
 async function vistaCollezione(valido) {
   const serie = await tutte(() => sb.from('riepilogo').select('*').order('titolo').order('id'));
+  await firma(serie);
   if (!valido()) return;
   if (!serie.length) {
     $app.replaceChildren(h('div', { class: 'vuoto' }, h('h1', {}, 'La tua collezione è vuota'),
@@ -137,6 +168,7 @@ async function aggiornaVecchie(serie) {
 /* ---------- mancanti ---------- */
 async function vistaMancanti(valido) {
   const righe = await tutte(() => sb.from('mancanti').select('*').order('uscita').order('id'));
+  await firma(righe);
   if (!valido()) return;
   const arrivo = righe.filter((v) => v.uscita > oggi());
   const usciti = righe.filter((v) => !(v.uscita > oggi())).sort((a, b) => a.serie.localeCompare(b.serie, 'it') || a.ordine - b.ordine);
@@ -190,6 +222,7 @@ async function caricaSerie(id) {
     tutte(() => sb.from('posseduti').select('volume_id, letto, volumi!inner(serie_id)').eq('volumi.serie_id', id).order('volume_id')),
     dati(sb.from('seguite').select('serie_id').eq('serie_id', id).maybeSingle()),
   ]);
+  await firma(volumi);
   return { serie, volumi, presi: new Map(presi.map((p) => [p.volume_id, p.letto])), seguita: !!seguita };
 }
 async function vistaSerie(valido, id, slug, tipo) {
@@ -251,14 +284,19 @@ async function vistaSerie(valido, id, slug, tipo) {
     onsubmit: async (ev) => {
       ev.preventDefault();
       const f = formManuale.elements, prezzo = parseFloat(f.prezzo.value.replace(',', '.'));
+      const invia = formManuale.querySelector('button');
+      let nuova = null;
+      invia.disabled = true;
       try {
+        if (f.copertina.files[0]) nuova = await caricaImmagine(f.copertina.files[0]);
         const [v] = await dati(sb.from('volumi').insert({
-          serie_id: id, edizione: f.edizione.value.trim(), numero: f.numero.value.trim(), ordine: 100000,
+          serie_id: id, edizione: f.edizione.value.trim(), numero: f.numero.value.trim(), ordine: 100000, copertina: nuova,
           prezzo: Number.isFinite(prezzo) ? prezzo : null, uscita: f.uscita.value || null, editore: f.editore.value.trim() || null, creato_da: utente.id,
         }).select());
+        nuova = null; // ora appartiene al volume
         d.volumi.push(v); formManuale.reset(); manuale.open = false;
         await cambia([v], true); avvisa(nomeVolume(v) + ' aggiunto');
-      } catch (e) { avvisa('Non aggiunto: ' + e.message); }
+      } catch (e) { buttaImmagine(nuova); avvisa('Non aggiunto: ' + e.message); } finally { invia.disabled = false; }
     },
   },
     h('label', {}, 'Edizione', h('input', { name: 'edizione', required: true, maxlength: 200, value: d.serie.titolo })),
@@ -266,6 +304,7 @@ async function vistaSerie(valido, id, slug, tipo) {
     h('label', {}, 'Editore', h('input', { name: 'editore', maxlength: 100 })),
     h('label', {}, 'Prezzo (€)', h('input', { name: 'prezzo', inputmode: 'decimal' })),
     h('label', {}, 'Data di uscita', h('input', { name: 'uscita', type: 'date' })),
+    h('label', {}, 'Copertina (facoltativa)', h('input', { name: 'copertina', type: 'file', accept: 'image/*' })),
     h('button', { class: 'pulsante' }, 'Aggiungi'));
   manuale.append(formManuale);
 
@@ -277,11 +316,32 @@ async function vistaSerie(valido, id, slug, tipo) {
         h('strong', {}, v.numero || 'Volume unico'),
         h('span', { class: 'tenue piccolo' }, [v.uscita && giorno(v.uscita), v.prezzo != null && euro(v.prezzo)].filter(Boolean).join(', '))),
       preso && h('button', { class: 'letto', 'aria-pressed': String(d.presi.get(v.id)), 'data-k': 'l' + v.id, onclick: () => leggi(v) }, d.presi.get(v.id) ? 'Letto' : 'Da leggere'),
+      v.creato_da && h('button', { class: 'piano piccolo', onclick: () => cambiaCopertina(v) }, v.copertina ? 'Cambia copertina' : 'Aggiungi copertina'),
       v.creato_da && h('button', { class: 'piano piccolo', onclick: () => eliminaManuale(v) }, 'Elimina'));
+  }
+  function cambiaCopertina(v) {
+    const scegli = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    scegli.addEventListener('cancel', () => scegli.remove());
+    scegli.addEventListener('change', async () => {
+      const file = scegli.files[0], prima = v.copertina;
+      scegli.remove();
+      if (!file) return;
+      avvisa('Carico la copertina…');
+      let nuova = null;
+      try {
+        nuova = await caricaImmagine(file);
+        const salvati = await dati(sb.from('volumi').update({ copertina: nuova }).eq('id', v.id).select('id'));
+        if (!salvati.length) throw new Error('volume non trovato.');
+        v.copertina = nuova; buttaImmagine(prima);
+        avvisa('Copertina salvata'); if (valido()) disegna();
+      } catch (e) { buttaImmagine(nuova); avvisa('Copertina non salvata: ' + e.message); }
+    });
+    document.body.append(scegli); // Safari ignora i campi file fuori dalla pagina
+    scegli.click();
   }
   async function eliminaManuale(v) {
     if (!confirm(`Eliminare "${nomeVolume(v)}", che avevi aggiunto a mano?`)) return;
-    try { await dati(sb.from('volumi').delete().eq('id', v.id)); d.volumi = d.volumi.filter((x) => x !== v); d.presi.delete(v.id); disegna(); }
+    try { await dati(sb.from('volumi').delete().eq('id', v.id)); d.volumi = d.volumi.filter((x) => x !== v); d.presi.delete(v.id); buttaImmagine(v.copertina); disegna(); }
     catch (e) { avvisa('Non eliminato: ' + e.message); }
   }
 
@@ -315,7 +375,7 @@ async function vistaSerie(valido, id, slug, tipo) {
       manuale);
     for (const b of $app.querySelectorAll('.prendi')) {
       const img = b.querySelector('img'), prima = vecchi.get(b.dataset.k);
-      if (img && prima) img.replaceWith(prima);
+      if (img && prima?.src === img.src) img.replaceWith(prima);
     }
     const c = document.querySelector('.chip'); if (c) c.scrollLeft = scorrimento;
     if (fuoco) $app.querySelector(`[data-k="${fuoco}"]`)?.focus({ preventScroll: true });

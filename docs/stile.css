@@ -69,3 +69,5 @@ details form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr
 #avviso.visibile{opacity:1}
 @media (max-width:560px){.griglia{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:20px 12px}.barra{flex-wrap:wrap}.barra select{width:100%}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.volume .piano{display:block;min-height:36px;text-align:left}
+input[type=file]{padding:10px 12px;font-size:.88rem}
