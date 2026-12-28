@@ -16,6 +16,7 @@
 </head>
 <body>
 <header id="testata" hidden>
+  <button id="indietro" aria-label="Indietro" title="Indietro" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Indietro</span></button>
   <nav aria-label="Sezioni">
     <a href="#/">Collezione</a>
     <a href="#/mancanti">Mancanti</a>
@@ -24,6 +25,7 @@
   <div class="azioni"><button id="installa" class="piano" hidden>Installa</button><button id="esci" class="piano">Esci</button></div>
 </header>
 <main id="app"></main>
+<div id="freccia" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
 <div id="avviso" role="status" aria-live="polite"></div>
 <noscript>Per usare la collezione serve JavaScript.</noscript>
 <script src="supabase.js"></script>

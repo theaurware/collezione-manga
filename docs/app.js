@@ -121,10 +121,22 @@ function vistaAccesso(invito) {
 }
 
 /* ---------- collezione ---------- */
+// Titolo su due righe fisse e informazioni su una riga: così le schede sono tutte allineate.
+const scheda = (href, src, titolo, novel, mancano, ...righe) => h('a', { class: 'scheda', href, title: titolo },
+  copertina(src, titolo, novel && h('span', { class: 'targa' }, 'Novel'), mancano > 0 && h('span', { class: 'arrivo' }, mancano === 1 ? 'Manca 1' : 'Mancano ' + mancano)),
+  h('h2', {}, titolo), ...righe);
+let memoria = null; // ultima collezione caricata: tornando indietro si rivede subito
+const filtri = { testo: '', stato: '', ordine: 'titolo' };
 async function vistaCollezione(valido) {
-  const serie = await tutte(() => sb.from('riepilogo').select('*').order('titolo').order('id'));
-  await firma(serie);
+  const carica = async () => {
+    const righe = await tutte(() => sb.from('riepilogo').select('*').order('titolo').order('id'));
+    await firma(righe);
+    return righe;
+  };
+  let serie = memoria?.length ? memoria : await carica();
   if (!valido()) return;
+  const daMemoria = serie === memoria;
+  memoria = serie;
   if (!serie.length) {
     $app.replaceChildren(h('div', { class: 'vuoto' }, h('h1', {}, 'La tua collezione è vuota'),
       h('p', { class: 'tenue' }, 'Cerca una serie, aprila e tocca i volumi che hai: si accendono a colori.'),
@@ -133,7 +145,7 @@ async function vistaCollezione(valido) {
   }
   const somma = (k) => serie.reduce((t, s) => t + Number(s[k]), 0);
   const griglia = h('div', { class: 'griglia' });
-  const filtro = h('input', { type: 'search', placeholder: 'Filtra per titolo o autore', 'aria-label': 'Filtra per titolo o autore', oninput: () => disegna() });
+  const filtro = h('input', { type: 'search', value: filtri.testo, placeholder: 'Filtra per titolo o autore', 'aria-label': 'Filtra per titolo o autore', oninput: () => disegna() });
   const ordine = h('select', { 'aria-label': 'Ordina', onchange: () => disegna() },
     h('option', { value: 'titolo' }, 'Titolo'), h('option', { value: 'recenti' }, 'Aggiunte di recente'),
     h('option', { value: 'volumi' }, 'Più volumi'), h('option', { value: 'mancano' }, 'Più mancanti'));
@@ -146,20 +158,29 @@ async function vistaCollezione(valido) {
     volumi: (a, b) => b.posseduti - a.posseduti,
     mancano: (a, b) => b.mancano - a.mancano,
   };
+  ordine.value = filtri.ordine; stato.value = filtri.stato;
   function disegna() {
+    Object.assign(filtri, { testo: filtro.value, stato: stato.value, ordine: ordine.value });
     const q = filtro.value.trim().toLowerCase();
     const viste = serie.filter((s) => stati[stato.value](s) && [s.titolo, s.titolo_originale, s.autori].some((t) => (t || '').toLowerCase().includes(q))).sort(ordini[ordine.value]);
-    griglia.replaceChildren(...viste.map((s) => h('a', { class: 'scheda', href: '#/serie/' + s.id },
-      copertina(s.copertina, s.titolo), h('h2', {}, s.titolo),
-      h('p', { class: 'tenue piccolo' }, (s.tipo === 'novel' ? 'Novel, ' : '') + conta(s.posseduti, 'volume', 'volumi') + (s.mancano ? `, ${s.mancano === 1 ? 'manca 1' : 'mancano ' + s.mancano}` : '')),
-      s.posseduti > 0 && h('p', { class: 'piccolo avanti' }, avanzamento(s.letti, s.unici), s.letti >= s.unici ? 'Letti tutti' : `Letti ${s.letti} di ${s.unici}`))));
+    griglia.replaceChildren(...viste.map((s) => scheda('#/serie/' + s.id, s.copertina, s.titolo, s.tipo === 'novel', s.mancano,
+      h('p', { class: 'tenue piccolo riga' }, conta(s.posseduti, 'volume', 'volumi')),
+      h('p', { class: 'piccolo riga avanti' }, avanzamento(s.letti, s.unici), !s.posseduti ? 'Niente da leggere' : s.letti >= s.unici ? 'Letti tutti' : `Letti ${s.letti} di ${s.unici}`))));
     if (!viste.length) griglia.append(h('p', { class: 'tenue' }, 'Nessuna serie corrisponde al filtro.'));
   }
   const n = (v, t) => h('div', {}, h('b', {}, v), h('span', { class: 'tenue' }, t));
-  $app.replaceChildren(h('h1', {}, 'La mia collezione'),
-    h('div', { class: 'numeri' }, n(somma('posseduti'), 'volumi'), n(serie.length, 'serie'), n(somma('letti'), 'letti'), n(euro(somma('valore')), 'prezzo di copertina')),
-    h('div', { class: 'barra' }, filtro, stato, ordine), griglia);
-  disegna();
+  const numeri = h('div', { class: 'numeri' });
+  const totali = () => numeri.replaceChildren(n(somma('posseduti'), 'volumi'), n(serie.length, 'serie'), n(somma('letti'), 'letti'), n(euro(somma('valore')), 'prezzo di copertina'));
+  $app.replaceChildren(h('h1', {}, 'La mia collezione'), numeri, h('div', { class: 'barra' }, filtro, stato, ordine), griglia);
+  totali(); disegna(); ripristinaPosizione();
+  if (daMemoria) {
+    const nuove = await carica();
+    if (!valido()) return;
+    if (!nuove.length) { memoria = null; return vistaCollezione(valido); }
+    const uguali = JSON.stringify(nuove) === JSON.stringify(serie);
+    serie = memoria = nuove;
+    if (!uguali) { totali(); disegna(); }
+  }
   aggiornaVecchie(serie);
 }
 let aggiornate = false;
@@ -201,6 +222,7 @@ async function vistaMancanti(valido) {
 }
 
 /* ---------- cerca ---------- */
+const ricerche = new Map(); // tornando indietro i risultati ricompaiono subito
 async function vistaCerca(valido, testo) {
   const esito = h('div');
   const campo = h('input', { type: 'search', name: 'q', value: testo, placeholder: 'Titolo del manga o della novel', 'aria-label': 'Titolo della serie', autocomplete: 'off' });
@@ -210,12 +232,12 @@ async function vistaCerca(valido, testo) {
   if (!testo) { campo.focus(); return; }
   esito.replaceChildren(h('p', { class: 'tenue' }, 'Cerco su AnimeClick…'));
   try {
-    const { risultati } = await funzione('catalogo', { azione: 'cerca', testo });
+    const risultati = ricerche.get(testo) || (await funzione('catalogo', { azione: 'cerca', testo })).risultati;
+    ricerche.set(testo, risultati);
     if (!valido()) return;
     esito.replaceChildren(risultati.length
-      ? h('div', { class: 'griglia' }, risultati.map((r) => h('a', { class: 'scheda', href: `#/serie/${r.id}/${r.slug}/${r.tipo}` },
-        copertina(r.copertina, r.titolo), h('h2', {}, r.titolo),
-        h('p', { class: 'tenue piccolo' }, [r.tipo === 'novel' && 'Novel', r.anno, r.categoria !== 'Novel' && r.categoria].filter(Boolean).join(', ')))))
+      ? h('div', { class: 'griglia' }, risultati.map((r) => scheda(`#/serie/${r.id}/${r.slug}/${r.tipo}`, r.copertina, r.titolo, r.tipo === 'novel', 0,
+        h('p', { class: 'tenue piccolo riga' }, [r.anno, r.categoria !== 'Novel' && r.categoria].filter(Boolean).join(', ') || '\u00a0'))))
       : h('p', {}, 'Nessun risultato. Prova con una sola parola del titolo o con il titolo originale.'));
   } catch (e) { if (valido()) esito.replaceChildren(h('p', { class: 'errore', role: 'alert' }, e.message)); }
 }
@@ -323,7 +345,7 @@ async function vistaSerie(valido, id, slug, tipo) {
     try {
       if (d.presi.size) await cambia(d.volumi, false);
       await dati(sb.from('seguite').delete().eq('serie_id', id));
-      location.hash = '#/';
+      location.replace('#/');
     } catch (e) { avvisa('Non rimossa: ' + e.message); }
   }
   const manuale = h('details', {}, h('summary', {}, 'Manca un volume? Aggiungilo a mano'));
@@ -362,7 +384,8 @@ async function vistaSerie(valido, id, slug, tipo) {
       h('button', { class: 'prendi', 'aria-pressed': String(preso), 'aria-label': nomeVolume(v) + ', ce l\'ho', 'data-k': 'p' + v.id, onclick: () => cambia([v], !preso) },
         copertina(v.copertina, nomeVolume(v), h('span', { class: 'segno', 'aria-hidden': 'true' }, '✓'), futuro && h('span', { class: 'arrivo' }, 'In arrivo')),
         h('strong', {}, v.numero || 'Volume unico'),
-        h('span', { class: 'tenue piccolo' }, [v.uscita && giorno(v.uscita), v.prezzo != null && euro(v.prezzo)].filter(Boolean).join(', '))),
+        h('span', { class: 'tenue piccolo riga' }, v.uscita ? giorno(v.uscita) : '\u00a0'),
+        h('span', { class: 'tenue piccolo riga' }, v.prezzo != null ? euro(v.prezzo) : '\u00a0')),
       preso && h('button', { class: 'letto', role: 'checkbox', 'aria-checked': String(giaLetto), 'aria-label': 'Letto: ' + nomeVolume(v), 'data-k': 'l' + v.id, onclick: () => leggi(v) }, h('span', { class: 'casella', 'aria-hidden': 'true' }), 'Letto'),
       v.creato_da && h('button', { class: 'piano piccolo', onclick: () => cambiaCopertina(v) }, v.copertina ? 'Cambia copertina' : 'Aggiungi copertina'),
       v.creato_da && h('button', { class: 'piano piccolo', onclick: () => eliminaManuale(v) }, 'Elimina'));
@@ -453,11 +476,67 @@ function vistaSenzaRete() {
     h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));
 }
 
+/* ---------- indietro ---------- */
+// Ogni pagina visitata ha un numero, salvato nella cronologia del browser: serve a sapere se
+// c'è una pagina precedente nell'app e a ritrovare il punto in cui si era.
+history.scrollRestoration = 'manual';
+const posizioni = new Map();
+let indice = null, daRipristinare = null, ultimoCambio = 0;
+function segnaPagina() {
+  ultimoCambio = Date.now();
+  if (indice != null) posizioni.set(indice, scrollY);
+  let i = history.state?.i;
+  if (i == null) {
+    i = indice == null ? 0 : indice + 1;
+    history.replaceState({ i }, '');
+    posizioni.delete(i);
+  }
+  indice = i;
+}
+function ripristinaPosizione() {
+  if (daRipristinare != null) scrollTo(0, daRipristinare);
+  daRipristinare = null;
+}
+function indietro() { indice > 0 ? history.back() : location.replace('#/'); }
+const $indietro = document.getElementById('indietro');
+$indietro.addEventListener('click', indietro);
+
+// Swipe verso destra. Se il telefono ha già il suo gesto, annulla il tocco e questo non scatta.
+const $freccia = document.getElementById('freccia');
+let gesto = null;
+const fineGesto = () => { gesto = null; $freccia.style.transform = ''; $freccia.classList.remove('pronta'); };
+addEventListener('touchstart', (ev) => {
+  fineGesto();
+  const t = ev.touches[0];
+  if (ev.touches.length > 1 || $indietro.hidden || visualViewport?.scale > 1.01 || ev.target.closest?.('input, select, .chip')) return;
+  gesto = { x: t.clientX, y: t.clientY, ora: Date.now(), attivo: false, dx: 0 };
+}, { passive: true });
+addEventListener('touchmove', (ev) => {
+  if (!gesto) return;
+  if (ev.touches.length > 1) return fineGesto();
+  const dx = ev.touches[0].clientX - gesto.x, dy = Math.abs(ev.touches[0].clientY - gesto.y);
+  if (!gesto.attivo) {
+    if (dy > 12 && dy > dx) return fineGesto(); // sta scorrendo la pagina
+    if (dx < 14 || dx < dy * 1.5) return;
+    gesto.attivo = true;
+  }
+  gesto.dx = dx;
+  $freccia.style.transform = `translateX(${Math.max(0, Math.min(dx, 90))}px)`;
+  $freccia.classList.toggle('pronta', dx > 80);
+}, { passive: true });
+addEventListener('touchend', () => {
+  const vai = gesto?.attivo && gesto.dx > 80 && ultimoCambio < gesto.ora;
+  fineGesto();
+  if (vai) indietro();
+});
+addEventListener('touchcancel', fineGesto);
+
 /* ---------- navigazione ---------- */
 async function mostra() {
   const mio = ++giro, valido = () => mio === giro;
   const testata = document.getElementById('testata');
   testata.hidden = !utente;
+  $indietro.hidden = true;
   senzaRete = false;
   if (!navigator.onLine) return vistaSenzaRete();
   const invito = location.hash.match(/^#invito=([\w-]+)$/)?.[1];
@@ -467,21 +546,28 @@ async function mostra() {
     const qui = l.getAttribute('href') === '#/' + (pagina === 'mancanti' || pagina === 'cerca' ? pagina : pagina === 'serie' ? '-' : '');
     qui ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current');
   }
-  scrollTo(0, 0);
+  // Collezione è la prima pagina: da lì non si torna indietro.
+  $indietro.hidden = !(pagina === 'serie' || (indice > 0 && (pagina === 'cerca' || pagina === 'mancanti')));
+  testata.classList.toggle('con-indietro', !$indietro.hidden);
+  daRipristinare = posizioni.get(indice) || 0;
+  if (!daRipristinare) scrollTo(0, 0);
   try {
     if (pagina === 'cerca') await vistaCerca(valido, decodeURIComponent(a));
     else if (pagina === 'mancanti') await vistaMancanti(valido);
     else if (pagina === 'serie' && /^\d+$/.test(a)) await vistaSerie(valido, Number(a), b, tipo);
     else await vistaCollezione(valido);
+    if (valido()) ripristinaPosizione();
   } catch (e) {
     if (valido() && (!navigator.onLine || /failed to fetch|load failed|networkerror/i.test(e.message))) return vistaSenzaRete();
     if (valido()) $app.replaceChildren(h('div', { class: 'vuoto' }, h('p', { class: 'errore', role: 'alert' }, e.message), h('button', { class: 'pulsante', onclick: mostra }, 'Riprova')));
   }
 }
 document.getElementById('esci').addEventListener('click', () => sb.auth.signOut({ scope: 'local' }));
-addEventListener('hashchange', mostra);
+addEventListener('hashchange', () => { segnaPagina(); mostra(); });
+segnaPagina();
 sb.auth.onAuthStateChange((_evento, sessione) => {
   const nuovo = sessione?.user ?? null, cambiato = nuovo?.id !== utente?.id || !giro;
   utente = nuovo;
+  if (cambiato) { memoria = null; ricerche.clear(); Object.assign(filtri, { testo: '', stato: '', ordine: 'titolo' }); }
   if (cambiato) setTimeout(mostra); // fuori dal callback: supabase-js non ammette chiamate al suo interno
 });
