@@ -1,4 +1,4 @@
-// Crea l'account (o reimposta la password) usando un codice d'invito monouso.
+// Crea l'account (o reimposta la password) usando un codice d'invito monouso, valido solo per l'email a cui è destinato.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const CORS = {
@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
 
     const { data: ok, error } = await db.rpc('usa_invito', { p_codice: codice, p_email: email });
     if (error) throw error;
-    if (!ok) return json({ errore: 'Link di invito scaduto o già usato.' }, 403);
+    if (!ok) return json({ errore: 'Link di invito non valido per questa email, scaduto o già usato.' }, 403);
 
     const { data: id } = await db.rpc('id_utente', { p_email: email });
     const esito = id

@@ -116,7 +116,7 @@ function vistaAccesso(invito) {
     err, invia);
   $app.replaceChildren(h('div', { class: 'accesso' },
     h('div', {}, h('h1', {}, 'Collezione manga'),
-      h('p', { class: 'tenue' }, invito ? 'Scegli email e password (almeno 8 caratteri). Il link di invito vale una volta sola.' : 'Entra per vedere i tuoi volumi.')),
+      h('p', { class: 'tenue' }, invito ? 'Usa l’email a cui è destinato l’invito e scegli una password (almeno 8 caratteri). Il link di invito vale una volta sola.' : 'Entra per vedere i tuoi volumi.')),
     form));
 }
 
